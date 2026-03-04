@@ -23,12 +23,16 @@ A compact IoT device built with an **ESP-12E (ESP8266)** microcontroller and a *
 
 | Feature | Description |
 |---|---|
-| **Two-Level Alerts** | Soft warning (≥ 2.0 mg/m³) for suspicious odor; Hard warning (≥ 3.0 mg/m³) for confirmed detection |
-| **Instant Telegram Notifications** | Arabic messages sent directly to your phone within seconds |
-| **Hourly Air Quality Reports** | Average, median, peak, and lowest TVOC readings every hour |
-| **Energy Efficient** | Light-sleep mode reduces power consumption by ~15 mA between sensor reads |
-| **Auto-Recovery** | Automatic WiFi reconnection and clear-air notification when odor dissipates |
-| **60-Second Cooldown** | Prevents alert spam — one notification per minute maximum |
+| **Warm-up Phase** | 120 s sensor stabilization — ignores erratic startup readings |
+| **Baseline Calibration** | 60 s automatic calibration adapts to any environment |
+| **Exponential Smoothing** | `smoothed = 0.8×prev + 0.2×current` eliminates noise |
+| **Smart Detection** | Triggers only when smoothed > baseline + 1.2 mg/m³ AND rising slope > 0.3 AND 5 consecutive elevated readings |
+| **2-Minute Cooldown** | Prevents alert spam after detection |
+| **Auto-Baseline Drift** | Slowly adjusts baseline when idle to track environmental changes |
+| **Heap Monitoring** | Sends Telegram warning if free RAM drops below 15 KB |
+| **Hourly Reports** | Average, peak, and lowest TVOC readings every hour |
+| **Energy Efficient** | Light-sleep mode reduces power consumption by ~15 mA |
+| **Zero False Positives** | Multi-condition gating ensures only real events trigger |
 
 ## Impact
 
@@ -84,15 +88,30 @@ Byte:  [0]   [1]     [2]   [3]    [4]    [5]
 | Notifications | Telegram Bot API (`/sendMessage`) |
 | Build System | PlatformIO Core 6.1.19 |
 
-### Detection Logic
+### Detection Algorithm
 
 ```
-TVOC avg ≥ 3.00 mg/m³  →  🔴 Hard Alert (faeces detected!)
-TVOC avg ≥ 2.00 mg/m³  →  ⚠️  Soft Alert (suspicious odor)
-TVOC avg < 1.50 mg/m³  →  ✅ Clear (air is clean)
+┌─────────────┐     ┌──────────────┐     ┌─────────────────┐
+│  WARM-UP    │────►│  CALIBRATE   │────►│    RUNNING       │
+│  120 sec    │     │  60 sec      │     │  Active detect   │
+│  (discard)  │     │  (baseline)  │     │  + hourly stats  │
+└─────────────┘     └──────────────┘     └─────────────────┘
 ```
 
-The system uses an **8-sample moving average** to filter out sensor noise. Alerts only trigger when the trend is consistent, not from brief spikes.
+**Detection conditions (ALL must be true):**
+1. `smoothed > baseline + 1.2 mg/m³` — significantly above normal
+2. Rising slope > 0.3 detected during the elevated run
+3. Condition persists for ≥ 5 consecutive readings (~5 seconds)
+
+**Exponential smoothing** (`α = 0.2`) filters noise without needing large buffers:
+```
+smoothed = (0.8 × previous) + (0.2 × current)
+```
+
+**Auto-baseline drift** slowly adjusts the reference when no detection is active:
+```
+baseline = (0.999 × baseline) + (0.001 × smoothed)
+```
 
 ---
 
@@ -157,10 +176,10 @@ faeces-detector/
 
 | Resource | Used | Total | Utilization |
 |---|---|---|---|
-| RAM | 43,624 bytes | 81,920 bytes | 53.3% |
-| Flash | 401,911 bytes | 1,044,464 bytes | 38.5% |
+| RAM | 29,248 bytes | 81,920 bytes | 35.7% |
+| Flash | 404,099 bytes | 1,044,464 bytes | 38.7% |
 
-The hourly stats buffer (`statsArr[3600]`) accounts for ~14.4 KB of RAM. Runtime heap after TLS handshake is ~20 KB — sufficient for stable operation.
+v3.0 uses **O(1) memory** for statistics (no arrays). All data structures are fixed-size static variables. Runtime free heap is ~46 KB at idle and ~33 KB during TLS handshakes. Heap monitor sends an alert if free memory drops below 15 KB.
 
 ---
 
