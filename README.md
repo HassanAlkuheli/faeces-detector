@@ -1,4 +1,4 @@
-# كاشف النجاسات — Faeces Detector 💨
+# Faeces Detector 
 
 > An IoT device that detects faecal contamination in real-time using air quality sensing and sends instant alerts to your phone via Telegram.
 
